@@ -26,10 +26,9 @@ h1{
   font-size:24px;
   margin-top:0;
 }
-label{
-  display:block;
+.section{
   font-weight:bold;
-  margin:18px 0 8px;
+  margin:20px 0 8px;
 }
 input[type=file]{
   font-size:16px;
@@ -40,6 +39,10 @@ input[type=file]{
   border-radius:12px;
   padding:13px;
   margin:10px 0;
+}
+.mode label{
+  display:block;
+  font-weight:bold;
 }
 button{
   width:100%;
@@ -67,6 +70,7 @@ button:disabled{
   font-size:12px;
   color:#666;
   margin-top:15px;
+  line-height:1.5;
 }
 </style>
 </head>
@@ -80,7 +84,7 @@ button:disabled{
 
 <p>出力サイズ：410 × 230 mm</p>
 
-<label>1. PDFを選択</label>
+<div class="section">1. PDFを選択</div>
 
 <input
  id="file"
@@ -88,12 +92,12 @@ button:disabled{
  accept="application/pdf,.pdf"
 >
 
-<label>2. 元PDFの形式</label>
+<div class="section">2. 変換方法</div>
 
 <div class="mode">
 <label>
-<input type="radio" name="mode" value="a4" checked>
-A4縦 2ページ → 1画面
+<input type="radio" name="mode" value="a4pair" checked>
+A4縦 2ページ → 左右1画面
 </label>
 </div>
 
@@ -101,6 +105,13 @@ A4縦 2ページ → 1画面
 <label>
 <input type="radio" name="mode" value="a3">
 A3横 1ページ → 1画面
+</label>
+</div>
+
+<div class="mode">
+<label>
+<input type="radio" name="mode" value="a4split">
+A4縦 1ページ → 上下2分割 → 左右1画面
 </label>
 </div>
 
@@ -124,284 +135,304 @@ PDFそのものを外部サーバーへ送信する処理はありません。
 
 <script>
 
-const fileInput =
- document.getElementById("file");
-
-const button =
- document.getElementById("convert");
-
-const status =
- document.getElementById("status");
+const fileInput = document.getElementById("file");
+const button = document.getElementById("convert");
+const status = document.getElementById("status");
 
 let selectedFile = null;
 
 
 /* PDF選択 */
 
-fileInput.addEventListener("change",function(){
+fileInput.addEventListener("change", function(){
 
- if(fileInput.files &&
-    fileInput.files.length > 0){
+  if(fileInput.files && fileInput.files.length > 0){
 
-   selectedFile =
-     fileInput.files[0];
+    selectedFile = fileInput.files[0];
 
-   button.disabled = false;
+    button.disabled = false;
 
-   status.textContent =
-     "選択済み："+
-     selectedFile.name+
-     "\n変換ボタンを押してください。";
+    status.textContent =
+      "選択済み：" +
+      selectedFile.name +
+      "\n変換ボタンを押してください。";
 
- }else{
+  }else{
 
-   selectedFile = null;
+    selectedFile = null;
+    button.disabled = true;
+    status.textContent = "PDFを選んでください。";
 
-   button.disabled = true;
-
-   status.textContent =
-     "PDFを選んでください。";
- }
+  }
 
 });
 
 
 /* 変換 */
 
-button.addEventListener(
-"click",
-async function(){
+button.addEventListener("click", async function(){
 
- if(!selectedFile){
+  if(!selectedFile){
+    status.textContent = "PDFを選んでください。";
+    return;
+  }
 
-   status.textContent =
-     "PDFを選んでください。";
+  try{
 
-   return;
- }
+    button.disabled = true;
+    status.textContent = "変換しています…";
 
- try{
+    if(!window.PDFLib){
+      throw new Error(
+        "PDF処理ライブラリを読み込めません。"
+      );
+    }
 
-   button.disabled = true;
+    const { PDFDocument } = PDFLib;
 
-   status.textContent =
-     "変換しています…";
+    const data =
+      await selectedFile.arrayBuffer();
 
+    const src =
+      await PDFDocument.load(data);
 
-   if(!window.PDFLib){
+    const output =
+      await PDFDocument.create();
 
-     throw new Error(
-       "PDF処理ライブラリを読み込めません。"
-     );
-   }
+    const mm = 72 / 25.4;
 
+    const W = 410 * mm;
+    const H = 230 * mm;
+    const HALF = W / 2;
 
-   const {
-     PDFDocument
-   } = PDFLib;
+    const mode =
+      document.querySelector(
+        'input[name="mode"]:checked'
+      ).value;
 
+    const pages =
+      src.getPageCount();
 
-   const data =
-     await selectedFile.arrayBuffer();
 
+    /* --------------------------------
+       A4縦2ページ → 左右1画面
+       -------------------------------- */
 
-   const src =
-     await PDFDocument.load(data);
+    if(mode === "a4pair"){
 
+      for(let i=0; i<pages; i+=2){
 
-   const output =
-     await PDFDocument.create();
+        const outPage =
+          output.addPage([W,H]);
 
+        const left =
+          await output.embedPage(
+            src.getPage(i)
+          );
 
-   const mm =
-     72 / 25.4;
+        outPage.drawPage(
+          left,
+          {
+            x:0,
+            y:0,
+            width:HALF,
+            height:H
+          }
+        );
 
+        if(i+1 < pages){
 
-   const W =
-     410 * mm;
+          const right =
+            await output.embedPage(
+              src.getPage(i+1)
+            );
 
+          outPage.drawPage(
+            right,
+            {
+              x:HALF,
+              y:0,
+              width:HALF,
+              height:H
+            }
+          );
 
-   const H =
-     230 * mm;
+        }
 
+      }
 
-   const HALF =
-     W / 2;
+    }
 
 
-   const mode =
-     document.querySelector(
-       'input[name="mode"]:checked'
-     ).value;
+    /* --------------------------------
+       A3横 → 1画面
+       -------------------------------- */
 
+    else if(mode === "a3"){
 
-   const pages =
-     src.getPageCount();
+      for(let i=0; i<pages; i++){
 
+        const outPage =
+          output.addPage([W,H]);
 
+        const embedded =
+          await output.embedPage(
+            src.getPage(i)
+          );
 
-   /* A4縦2ページ */
+        outPage.drawPage(
+          embedded,
+          {
+            x:0,
+            y:0,
+            width:W,
+            height:H
+          }
+        );
 
-   if(mode === "a4"){
+      }
 
-     for(
-       let i=0;
-       i<pages;
-       i+=2
-     ){
+    }
 
-       const outPage =
-         output.addPage(
-           [W,H]
-         );
 
+    /* --------------------------------
+       A4縦1ページ
+       上半分 → 左
+       下半分 → 右
+       -------------------------------- */
 
-       const embedded1 =
-         await output.embedPage(
-           src.getPage(i)
-         );
+    else if(mode === "a4split"){
 
+      for(let i=0; i<pages; i++){
 
-       outPage.drawPage(
-         embedded1,
-         {
-           x:0,
-           y:0,
-           width:HALF,
-           height:H
-         }
-       );
+        const original =
+          src.getPage(i);
 
+        const size =
+          original.getSize();
 
-       if(i+1 < pages){
+        const pageW =
+          size.width;
 
-         const embedded2 =
-           await output.embedPage(
-             src.getPage(i+1)
-           );
+        const pageH =
+          size.height;
 
+        const middle =
+          pageH / 2;
 
-         outPage.drawPage(
-           embedded2,
-           {
-             x:HALF,
-             y:0,
-             width:HALF,
-             height:H
-           }
-         );
 
-       }
+        /* 上半分 */
 
-     }
+        const topHalf =
+          await output.embedPage(
+            original,
+            {
+              left:0,
+              bottom:middle,
+              right:pageW,
+              top:pageH
+            }
+          );
 
-   }
 
+        /* 下半分 */
 
-   /* A3横 */
+        const bottomHalf =
+          await output.embedPage(
+            original,
+            {
+              left:0,
+              bottom:0,
+              right:pageW,
+              top:middle
+            }
+          );
 
-   else{
 
-     for(
-       let i=0;
-       i<pages;
-       i++
-     ){
+        const outPage =
+          output.addPage([W,H]);
 
-       const outPage =
-         output.addPage(
-           [W,H]
-         );
 
+        /* 上半分を左側へ */
 
-       const embedded =
-         await output.embedPage(
-           src.getPage(i)
-         );
+        outPage.drawPage(
+          topHalf,
+          {
+            x:0,
+            y:0,
+            width:HALF,
+            height:H
+          }
+        );
 
 
-       outPage.drawPage(
-         embedded,
-         {
-           x:0,
-           y:0,
-           width:W,
-           height:H
-         }
-       );
+        /* 下半分を右側へ */
 
-     }
+        outPage.drawPage(
+          bottomHalf,
+          {
+            x:HALF,
+            y:0,
+            width:HALF,
+            height:H
+          }
+        );
 
-   }
+      }
 
+    }
 
 
-   const bytes =
-     await output.save();
+    /* PDF保存 */
 
+    const bytes =
+      await output.save();
 
-   const blob =
-     new Blob(
-       [bytes],
-       {
-         type:"application/pdf"
-       }
-     );
+    const blob =
+      new Blob(
+        [bytes],
+        {type:"application/pdf"}
+      );
 
+    const url =
+      URL.createObjectURL(blob);
 
-   const url =
-     URL.createObjectURL(blob);
+    const link =
+      document.createElement("a");
 
+    link.href = url;
 
-   const link =
-     document.createElement("a");
+    link.download =
+      selectedFile.name
+        .replace(/\.pdf$/i,"")
+      + "_PROMETHEUS18.5.pdf";
 
+    document.body.appendChild(link);
 
-   link.href = url;
+    link.click();
 
+    link.remove();
 
-   link.download =
-     selectedFile.name
-       .replace(
-         /\.pdf$/i,
-         ""
-       )
-     +"_PROMETHEUS18.5.pdf";
+    setTimeout(
+      function(){
+        URL.revokeObjectURL(url);
+      },
+      5000
+    );
 
+    status.textContent =
+      "変換完了しました。";
 
-   document.body.appendChild(
-     link
-   );
 
+  }catch(error){
 
-   link.click();
+    status.textContent =
+      "変換できませんでした。\n" +
+      error.message;
 
+  }
 
-   link.remove();
-
-
-   setTimeout(
-     function(){
-       URL.revokeObjectURL(url);
-     },
-     5000
-   );
-
-
-   status.textContent =
-     "変換完了しました。";
-
-
- }catch(error){
-
-   status.textContent =
-     "変換できませんでした。\n"+
-     error.message;
-
- }
-
-
- button.disabled = false;
+  button.disabled = false;
 
 });
 
