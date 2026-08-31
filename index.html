@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PROMETHEUS 18.5 PDF変換</title>
+
+<style>
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
+  background:#f2f2f7;
+  margin:0;
+  color:#111;
+}
+main{
+  max-width:620px;
+  margin:auto;
+  padding:20px 14px;
+}
+.card{
+  background:white;
+  border-radius:18px;
+  padding:22px;
+}
+h1{
+  font-size:24px;
+  margin-top:0;
+}
+label{
+  display:block;
+  font-weight:bold;
+  margin:18px 0 8px;
+}
+input[type=file]{
+  font-size:16px;
+  width:100%;
+}
+.mode{
+  border:1px solid #ccc;
+  border-radius:12px;
+  padding:13px;
+  margin:10px 0;
+}
+button{
+  width:100%;
+  padding:15px;
+  margin-top:18px;
+  border:0;
+  border-radius:12px;
+  background:#007aff;
+  color:white;
+  font-size:17px;
+  font-weight:bold;
+}
+button:disabled{
+  background:#aaa;
+}
+#status{
+  margin-top:14px;
+  padding:12px;
+  background:#f2f2f7;
+  border-radius:10px;
+  line-height:1.5;
+  white-space:pre-wrap;
+}
+.small{
+  font-size:12px;
+  color:#666;
+  margin-top:15px;
+}
+</style>
+</head>
+
+<body>
+
+<main>
+<div class="card">
+
+<h1>PROMETHEUS CAST 18.5<br>PDF変換ツール</h1>
+
+<p>出力サイズ：410 × 230 mm</p>
+
+<label>1. PDFを選択</label>
+
+<input
+ id="file"
+ type="file"
+ accept="application/pdf,.pdf"
+>
+
+<label>2. 元PDFの形式</label>
+
+<div class="mode">
+<label>
+<input type="radio" name="mode" value="a4" checked>
+A4縦 2ページ → 1画面
+</label>
+</div>
+
+<div class="mode">
+<label>
+<input type="radio" name="mode" value="a3">
+A3横 1ページ → 1画面
+</label>
+</div>
+
+<button id="convert" disabled>
+18.5型用PDFに変換
+</button>
+
+<div id="status">
+PDFを選んでください。
+</div>
+
+<div class="small">
+PDFはブラウザ内で処理します。
+PDFそのものを外部サーバーへ送信する処理はありません。
+</div>
+
+</div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+
+<script>
+
+const fileInput =
+ document.getElementById("file");
+
+const button =
+ document.getElementById("convert");
+
+const status =
+ document.getElementById("status");
+
+let selectedFile = null;
+
+
+/* PDF選択 */
+
+fileInput.addEventListener("change",function(){
+
+ if(fileInput.files &&
+    fileInput.files.length > 0){
+
+   selectedFile =
+     fileInput.files[0];
+
+   button.disabled = false;
+
+   status.textContent =
+     "選択済み："+
+     selectedFile.name+
+     "\n変換ボタンを押してください。";
+
+ }else{
+
+   selectedFile = null;
+
+   button.disabled = true;
+
+   status.textContent =
+     "PDFを選んでください。";
+ }
+
+});
+
+
+/* 変換 */
+
+button.addEventListener(
+"click",
+async function(){
+
+ if(!selectedFile){
+
+   status.textContent =
+     "PDFを選んでください。";
+
+   return;
+ }
+
+ try{
+
+   button.disabled = true;
+
+   status.textContent =
+     "変換しています…";
+
+
+   if(!window.PDFLib){
+
+     throw new Error(
+       "PDF処理ライブラリを読み込めません。"
+     );
+   }
+
+
+   const {
+     PDFDocument
+   } = PDFLib;
+
+
+   const data =
+     await selectedFile.arrayBuffer();
+
+
+   const src =
+     await PDFDocument.load(data);
+
+
+   const output =
+     await PDFDocument.create();
+
+
+   const mm =
+     72 / 25.4;
+
+
+   const W =
+     410 * mm;
+
+
+   const H =
+     230 * mm;
+
+
+   const HALF =
+     W / 2;
+
+
+   const mode =
+     document.querySelector(
+       'input[name="mode"]:checked'
+     ).value;
+
+
+   const pages =
+     src.getPageCount();
+
+
+
+   /* A4縦2ページ */
+
+   if(mode === "a4"){
+
+     for(
+       let i=0;
+       i<pages;
+       i+=2
+     ){
+
+       const outPage =
+         output.addPage(
+           [W,H]
+         );
+
+
+       const embedded1 =
+         await output.embedPage(
+           src.getPage(i)
+         );
+
+
+       outPage.drawPage(
+         embedded1,
+         {
+           x:0,
+           y:0,
+           width:HALF,
+           height:H
+         }
+       );
+
+
+       if(i+1 < pages){
+
+         const embedded2 =
+           await output.embedPage(
+             src.getPage(i+1)
+           );
+
+
+         outPage.drawPage(
+           embedded2,
+           {
+             x:HALF,
+             y:0,
+             width:HALF,
+             height:H
+           }
+         );
+
+       }
+
+     }
+
+   }
+
+
+   /* A3横 */
+
+   else{
+
+     for(
+       let i=0;
+       i<pages;
+       i++
+     ){
+
+       const outPage =
+         output.addPage(
+           [W,H]
+         );
+
+
+       const embedded =
+         await output.embedPage(
+           src.getPage(i)
+         );
+
+
+       outPage.drawPage(
+         embedded,
+         {
+           x:0,
+           y:0,
+           width:W,
+           height:H
+         }
+       );
+
+     }
+
+   }
+
+
+
+   const bytes =
+     await output.save();
+
+
+   const blob =
+     new Blob(
+       [bytes],
+       {
+         type:"application/pdf"
+       }
+     );
+
+
+   const url =
+     URL.createObjectURL(blob);
+
+
+   const link =
+     document.createElement("a");
+
+
+   link.href = url;
+
+
+   link.download =
+     selectedFile.name
+       .replace(
+         /\.pdf$/i,
+         ""
+       )
+     +"_PROMETHEUS18.5.pdf";
+
+
+   document.body.appendChild(
+     link
+   );
+
+
+   link.click();
+
+
+   link.remove();
+
+
+   setTimeout(
+     function(){
+       URL.revokeObjectURL(url);
+     },
+     5000
+   );
+
+
+   status.textContent =
+     "変換完了しました。";
+
+
+ }catch(error){
+
+   status.textContent =
+     "変換できませんでした。\n"+
+     error.message;
+
+ }
+
+
+ button.disabled = false;
+
+});
+
+</script>
+
+</body>
+</html>
