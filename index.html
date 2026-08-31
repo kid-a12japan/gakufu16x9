@@ -111,7 +111,7 @@ A3横 1ページ → 1画面
 <div class="mode">
 <label>
 <input type="radio" name="mode" value="a4split">
-A4縦 1ページ → 上下2分割 → 左右1画面
+A4縦 1ページ → コード＋歌詞を避けて上下分割 → 左右1画面
 </label>
 </div>
 
@@ -132,6 +132,7 @@ PDFそのものを外部サーバーへ送信する処理はありません。
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 
 <script>
 
@@ -140,9 +141,6 @@ const button = document.getElementById("convert");
 const status = document.getElementById("status");
 
 let selectedFile = null;
-
-
-/* PDF選択 */
 
 fileInput.addEventListener("change", function(){
 
@@ -168,55 +166,248 @@ fileInput.addEventListener("change", function(){
 });
 
 
-/* 変換 */
+function isChordLine(text){
 
-button.addEventListener("click", async function(){
+  const t =
+    text
+      .replace(/[｜|:：,，.。()（）\[\]{}]/g," ")
+      .replace(/\s+/g," ")
+      .trim();
+
+  if(!t) return false;
+
+  const a = t.split(" ");
+
+  const chord =
+    /^(?:N\.?C\.?|[A-G](?:#|b|♯|♭)?(?:maj|min|m|M|dim|aug|sus|add)?(?:\d+)?(?:[#b♯♭]?\d+)?(?:\/[A-G](?:#|b|♯|♭)?)?)$/i;
+
+  const n =
+    a.filter(x => chord.test(x)).length;
+
+  return n >= 1 && n / a.length >= 0.55;
+}
+
+
+async function findSafeSplit(page){
+
+  const vp =
+    page.getViewport({scale:1});
+
+  const tc =
+    await page.getTextContent();
+
+  const items = [];
+
+  for(const x of tc.items){
+
+    const str =
+      (x.str || "").trim();
+
+    if(!str) continue;
+
+    const y =
+      x.transform[5];
+
+    const h =
+      Math.max(
+        Math.abs(x.height || 0),
+        Math.abs(x.transform[3] || 0),
+        8
+      );
+
+    items.push({
+      text:str,
+      y:y,
+      top:y + h * 0.8,
+      bottom:y - h * 0.25
+    });
+  }
+
+  if(!items.length){
+    return vp.height / 2;
+  }
+
+  items.sort((a,b) => b.y - a.y);
+
+  const rows = [];
+
+  for(const x of items){
+
+    let r =
+      rows.find(
+        z => Math.abs(z.y - x.y) <= 4
+      );
+
+    if(!r){
+
+      r = {
+        y:x.y,
+        top:x.top,
+        bottom:x.bottom,
+        texts:[]
+      };
+
+      rows.push(r);
+    }
+
+    r.texts.push(x.text);
+
+    r.top =
+      Math.max(r.top,x.top);
+
+    r.bottom =
+      Math.min(r.bottom,x.bottom);
+  }
+
+  rows.sort((a,b) => b.y - a.y);
+
+  rows.forEach(r => {
+
+    r.text =
+      r.texts.join(" ");
+
+    r.chord =
+      isChordLine(r.text);
+
+  });
+
+  const center =
+    vp.height / 2;
+
+  const cand = [];
+
+  for(let i=0; i<rows.length-1; i++){
+
+    const upper =
+      rows[i];
+
+    const lower =
+      rows[i+1];
+
+    const gap =
+      upper.bottom - lower.top;
+
+    if(gap <= 0) continue;
+
+    /* コード行と歌詞行の間は切らない */
+    if(upper.chord && !lower.chord){
+      continue;
+    }
+
+    const cut =
+      (upper.bottom + lower.top) / 2;
+
+    const dist =
+      Math.abs(cut - center);
+
+    /* 極端に中央から離れた位置は使わない */
+    if(dist > vp.height * 0.24){
+      continue;
+    }
+
+    cand.push({
+      cut:cut,
+      score:
+        dist -
+        Math.min(gap,40) * 1.5
+    });
+  }
+
+  if(!cand.length){
+    return center;
+  }
+
+  cand.sort(
+    (a,b) => a.score - b.score
+  );
+
+  return cand[0].cut;
+}
+
+
+button.addEventListener(
+"click",
+async function(){
 
   if(!selectedFile){
-    status.textContent = "PDFを選んでください。";
+
+    status.textContent =
+      "PDFを選んでください。";
+
     return;
   }
 
   try{
 
     button.disabled = true;
-    status.textContent = "変換しています…";
+
+    status.textContent =
+      "変換しています…";
 
     if(!window.PDFLib){
+
       throw new Error(
         "PDF処理ライブラリを読み込めません。"
       );
     }
 
-    const { PDFDocument } = PDFLib;
+    const {
+      PDFDocument
+    } = PDFLib;
 
     const data =
       await selectedFile.arrayBuffer();
-
-    const src =
-      await PDFDocument.load(data);
-
-    const output =
-      await PDFDocument.create();
-
-    const mm = 72 / 25.4;
-
-    const W = 410 * mm;
-    const H = 230 * mm;
-    const HALF = W / 2;
 
     const mode =
       document.querySelector(
         'input[name="mode"]:checked'
       ).value;
 
+    const src =
+      await PDFDocument.load(data);
+
+    let pdfjsDoc = null;
+
+    if(mode === "a4split"){
+
+      if(!window.pdfjsLib){
+
+        throw new Error(
+          "文字位置解析ライブラリを読み込めません。"
+        );
+      }
+
+      pdfjsLib.GlobalWorkerOptions.workerSrc =
+        "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";
+
+      pdfjsDoc =
+        await pdfjsLib
+          .getDocument({
+            data:new Uint8Array(
+              data.slice(0)
+            )
+          })
+          .promise;
+    }
+
+    const output =
+      await PDFDocument.create();
+
+    const mm =
+      72 / 25.4;
+
+    const W =
+      410 * mm;
+
+    const H =
+      230 * mm;
+
+    const HALF =
+      W / 2;
+
     const pages =
       src.getPageCount();
 
-
-    /* --------------------------------
-       A4縦2ページ → 左右1画面
-       -------------------------------- */
 
     if(mode === "a4pair"){
 
@@ -264,10 +455,6 @@ button.addEventListener("click", async function(){
     }
 
 
-    /* --------------------------------
-       A3横 → 1画面
-       -------------------------------- */
-
     else if(mode === "a3"){
 
       for(let i=0; i<pages; i++){
@@ -295,12 +482,6 @@ button.addEventListener("click", async function(){
     }
 
 
-    /* --------------------------------
-       A4縦1ページ
-       上半分 → 左
-       下半分 → 右
-       -------------------------------- */
-
     else if(mode === "a4split"){
 
       for(let i=0; i<pages; i++){
@@ -317,11 +498,31 @@ button.addEventListener("click", async function(){
         const pageH =
           size.height;
 
-        const middle =
-          pageH / 2;
+        const analysisPage =
+          await pdfjsDoc.getPage(i+1);
 
+        const cutY =
+          await findSafeSplit(
+            analysisPage
+          );
 
-        /* 上半分 */
+        const analysisH =
+          analysisPage
+            .getViewport({scale:1})
+            .height;
+
+        let middle =
+          pageH *
+          (cutY / analysisH);
+
+        middle =
+          Math.max(
+            pageH * 0.30,
+            Math.min(
+              pageH * 0.70,
+              middle
+            )
+          );
 
         const topHalf =
           await output.embedPage(
@@ -334,9 +535,6 @@ button.addEventListener("click", async function(){
             }
           );
 
-
-        /* 下半分 */
-
         const bottomHalf =
           await output.embedPage(
             original,
@@ -348,12 +546,8 @@ button.addEventListener("click", async function(){
             }
           );
 
-
         const outPage =
           output.addPage([W,H]);
-
-
-        /* 上半分を左側へ */
 
         outPage.drawPage(
           topHalf,
@@ -364,9 +558,6 @@ button.addEventListener("click", async function(){
             height:H
           }
         );
-
-
-        /* 下半分を右側へ */
 
         outPage.drawPage(
           bottomHalf,
@@ -383,15 +574,15 @@ button.addEventListener("click", async function(){
     }
 
 
-    /* PDF保存 */
-
     const bytes =
       await output.save();
 
     const blob =
       new Blob(
         [bytes],
-        {type:"application/pdf"}
+        {
+          type:"application/pdf"
+        }
       );
 
     const url =
@@ -400,14 +591,17 @@ button.addEventListener("click", async function(){
     const link =
       document.createElement("a");
 
-    link.href = url;
+    link.href =
+      url;
 
     link.download =
       selectedFile.name
         .replace(/\.pdf$/i,"")
       + "_PROMETHEUS18.5.pdf";
 
-    document.body.appendChild(link);
+    document.body.appendChild(
+      link
+    );
 
     link.click();
 
@@ -415,14 +609,17 @@ button.addEventListener("click", async function(){
 
     setTimeout(
       function(){
-        URL.revokeObjectURL(url);
+
+        URL.revokeObjectURL(
+          url
+        );
+
       },
       5000
     );
 
     status.textContent =
       "変換完了しました。";
-
 
   }catch(error){
 
